@@ -27,7 +27,7 @@ import pandas as pd
 import requests
 
 from . import config
-from .utils import clean_text, is_num
+from .utils import describe_error, clean_text, is_num
 
 TEMPLATE = Path(__file__).with_name("templates") / "modele_contexte_marche.pptx"
 BOC_URL = "https://bfin.brvm.org/boc/BOC_JOUR/BOC_{d:%Y%m%d}.pdf"
@@ -294,7 +294,7 @@ def fetch_boc(d: date, errors: list[str] | None = None, max_back: int = 8) -> Bo
                 return b
             motifs.append(f"{dd:%d/%m} : PDF lu mais sans données reconnues")
         except Exception as exc:
-            motifs.append(f"{dd:%d/%m} : {type(exc).__name__} ({str(exc)[:80]})")
+            motifs.append(f"{dd:%d/%m} : {describe_error(exc)} ({str(exc)[:80]})")
     if errors is not None:
         errors.append(f"BOC indisponible entre le {d - timedelta(days=max_back - 1):%d/%m/%Y} et le {d:%d/%m/%Y} "
                       f"({' ; '.join(motifs[:3]) or 'aucune séance'}) : données de la base SMF utilisées.")
@@ -428,7 +428,7 @@ def actualites_marche(d: date, jours: int = 45, limite: int = 8, errors: list[st
         root = ET.fromstring(r.content)
     except Exception as exc:
         if errors is not None:
-            errors.append(f"Actualités du marché indisponibles ({type(exc).__name__}).")
+            errors.append(f"Actualités du marché indisponibles ({describe_error(exc)}).")
         return []
     fin = datetime(d.year, d.month, d.day, 23, 59, tzinfo=timezone.utc)
     out, vus = [], set()

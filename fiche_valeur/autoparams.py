@@ -23,7 +23,7 @@ import pandas as pd
 from . import config
 from .market import INDEX_TICKER, MarketBase, build_market_data
 from .technical import analyse_technical
-from .utils import clamp, fmt_num, fmt_pct, is_num, norm_label
+from .utils import describe_error, clamp, fmt_num, fmt_pct, is_num, norm_label
 
 # Événements qui justifient une position d'attente (le fractionnement, neutre pour la valeur, n'en fait pas partie)
 MAJOR_KEYWORDS = {
@@ -102,7 +102,7 @@ def find_announcements(ticker: str, pages: int = 6, days: int = 180, errors: lis
                 r.raise_for_status()
             except Exception as exc:
                 if errors is not None:
-                    errors.append(f"richbourse.com (annonces, page {n}) : {type(exc).__name__}")
+                    errors.append(f"richbourse.com (annonces, page {n}) : {describe_error(exc)}")
                 return None
             return parse_listing(r.text)
         return _cached(f"rb:all:{n}", run)

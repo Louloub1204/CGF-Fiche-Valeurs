@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from . import config
-from .utils import is_num, norm_label, strip_accents, to_float
+from .utils import describe_error, is_num, norm_label, strip_accents, to_float
 
 BASE = "https://www.richbourse.com"
 LIST_URL = BASE + "/common/actualite-categorie/index/etats-financiers?page={page}"
@@ -234,7 +234,7 @@ def find_publications(ticker: str, max_pages: int = 15, months: int = 18,
                 r.raise_for_status()
             except Exception as exc:
                 if errors is not None:
-                    errors.append(f"richbourse.com (liste des publications, page {n}) : {type(exc).__name__}"[:200])
+                    errors.append(f"richbourse.com (liste des publications, page {n}) : {describe_error(exc)}"[:200])
                 return None
             pubs = parse_listing(r.text)
             if not pubs and errors is not None and n == 1:
@@ -398,7 +398,7 @@ def fetch_report(pub: Publication, errors: list[str] | None = None) -> InterimRe
             data = r.content[:MAX_PDF_BYTES]
         except Exception as exc:
             if errors is not None:
-                errors.append(f"richbourse.com (document {pub.period or pub.title[:40]}) : {type(exc).__name__}"[:200])
+                errors.append(f"richbourse.com (document {pub.period or pub.title[:40]}) : {describe_error(exc)}"[:200])
             return None
         if not data.startswith(b"%PDF"):
             if errors is not None:
@@ -420,7 +420,7 @@ def fetch_url_report(url: str, errors: list[str] | None = None) -> InterimReport
         r.raise_for_status()
     except Exception as exc:
         if errors is not None:
-            errors.append(f"Document {url[:60]} : {type(exc).__name__}")
+            errors.append(f"Document {url[:60]} : {describe_error(exc)}")
         return None
     if not r.content.startswith(b"%PDF"):
         if errors is not None:

@@ -8,14 +8,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import time
 from datetime import date
 
 import requests
 
 from . import config
-from .utils import clamp, is_num, scale
+from .utils import clamp, describe_error, is_num, scale
 
 IMF_API = "https://www.imf.org/external/datamapper/api/v1/{ind}/{iso3}"
+IMF_HEADERS = {"User-Agent": "FicheValeurBRVM/1.1 (+https://cgf-fiche-valeurs.streamlit.app)",
+               "Accept": "application/json"}
+IMF_TIMEOUT = 12
+IMF_RETRY_DELAY = 600      # secondes : après un échec, pas de nouvel appel avant ce délai
+FALLBACK_DATE = "18/10/2026"
+
+# Mémoire du processus : séries déjà lues (par pays) et dernier échec, pour ne pas refaire
+# des appels voués à l'échec pour chaque valeur d'un traitement par lot.
+_IMF_CACHE: dict[str, dict[str, dict[int, float]]] = {}
+_IMF_LAST_FAILURE: dict[str, tuple[float, str]] = {}
+
+LABELS = {"croissance": "croissance", "inflation": "inflation", "dette_publique": "dette publique",
+          "solde_budgetaire": "solde budgétaire", "solde_courant": "solde courant"}
 
 SECTOR_SENSITIVITY = {
     config.FIN: "Banques : sensibles à la croissance du crédit, au coût du risque et à la liquidité "
@@ -62,22 +76,55 @@ class Macro:
         return s[y], y
 
 
-def fetch_imf(iso3: str, errors: list[str] | None = None) -> dict[str, dict[int, float]]:
-    out: dict[str, dict[int, float]] = {}
-    for ind, key in config.IMF_INDICATORS.items():
+def _fetch_indicator(session: requests.Session, ind: str, iso3: str) -> dict[int, float]:
+    """Une série FMI ; une seconde tentative après une courte pause si le serveur répond en erreur."""
+    last: Exception | None = None
+    for attempt in range(2):
         try:
-            r = requests.get(IMF_API.format(ind=ind, iso3=iso3), timeout=15,
-                             headers={"User-Agent": "FicheValeurBRVM/1.0"})
+            r = session.get(IMF_API.format(ind=ind, iso3=iso3), timeout=IMF_TIMEOUT, headers=IMF_HEADERS)
             r.raise_for_status()
             vals = r.json().get("values", {}).get(ind, {}).get(iso3, {})
-            series = {int(y): float(v) for y, v in vals.items() if is_num(v) and 2015 <= int(y) <= 2031}
-            if series:
-                out[key] = series
-        except Exception as exc:
-            if errors is not None:
-                errors.append(f"FMI {ind} : {type(exc).__name__}")
-            break
-    return out
+            return {int(y): float(v) for y, v in vals.items() if is_num(v) and 2015 <= int(y) <= 2031}
+        except (requests.ConnectionError, requests.Timeout):
+            raise                          # réseau indisponible : inutile d'insister
+        except Exception as exc:           # HTTPError, réponse non JSON...
+            last = exc
+            if attempt == 0:
+                time.sleep(1.0)
+    raise last  # type: ignore[misc]
+
+
+def fetch_imf(iso3: str, errors: list[str] | None = None) -> dict[str, dict[int, float]]:
+    """Indicateurs WEO du pays. Renvoie ce qui a pu être lu et signale les échecs dans ``errors``."""
+    if iso3 in _IMF_CACHE:
+        return {k: dict(v) for k, v in _IMF_CACHE[iso3].items()}
+    fail = _IMF_LAST_FAILURE.get("*")
+    if fail and time.monotonic() - fail[0] < IMF_RETRY_DELAY:
+        if errors is not None:
+            errors.append(f"FMI : {fail[1]} (échec récent, nouvel essai dans quelques minutes) - "
+                          f"valeurs embarquées utilisées (consultées le {FALLBACK_DATE}).")
+        return {}
+    out: dict[str, dict[int, float]] = {}
+    failed: list[str] = []
+    with requests.Session() as session:
+        for ind, key in config.IMF_INDICATORS.items():
+            try:
+                series = _fetch_indicator(session, ind, iso3)
+                if series:
+                    out[key] = series
+            except Exception as exc:
+                failed.append(f"{ind} : {describe_error(exc)}")
+                if not out:          # le premier appel échoue : API inaccessible, on s'arrête là
+                    break
+    if failed and errors is not None:
+        errors.append(f"FMI {' ; '.join(failed)} - valeurs embarquées utilisées pour les indicateurs "
+                      f"manquants (consultées le {FALLBACK_DATE}).")
+    if out:
+        _IMF_CACHE[iso3] = out
+        _IMF_LAST_FAILURE.pop("*", None)
+    elif failed:
+        _IMF_LAST_FAILURE["*"] = (time.monotonic(), failed[0].split(" : ", 1)[-1])
+    return {k: dict(v) for k, v in out.items()}
 
 
 def analyse_macro(country: str, sector: str, online: bool = True, bceao: dict | None = None,
@@ -86,13 +133,23 @@ def analyse_macro(country: str, sector: str, online: bool = True, bceao: dict | 
     m = Macro(country=country, country_name=info["nom"], iso3=info["iso3"],
               bceao=dict(bceao or config.BCEAO), sector_note=SECTOR_SENSITIVITY.get(sector, ""))
     data = fetch_imf(m.iso3, errors) if online else {}
-    if data:
-        m.data = data
+    fb = config.MACRO_FALLBACK.get(m.iso3, {})
+    filled = [k for k, v in fb.items() if k not in data and v]
+    m.data = dict(data)
+    for k in filled:
+        m.data[k] = dict(fb[k])
+    if data and not filled:
         m.source = "FMI, World Economic Outlook (API DataMapper)"
+    elif data:
+        m.source = (f"FMI, World Economic Outlook (API DataMapper ; "
+                    f"{', '.join(LABELS.get(k, k) for k in filled)} : valeurs embarquées, "
+                    f"consultées le {FALLBACK_DATE})")
     else:
-        fb = config.MACRO_FALLBACK.get(m.iso3, {})
-        m.data = {k: dict(v) for k, v in fb.items()}
-        m.source = "FMI, World Economic Outlook (valeurs embarquées, consultées le 18/10/2026)"
+        m.source = f"FMI, World Economic Outlook (valeurs embarquées, consultées le {FALLBACK_DATE})"
+        if online:
+            m.notes.append(f"API du FMI inaccessible : croissance et inflation reprises des projections "
+                           f"WEO embarquées (consultées le {FALLBACK_DATE}) ; dette et soldes publics non "
+                           f"disponibles, score macro calculé sur les autres critères.")
     year = date.today().year
     m.year = year
     g, gy = m.value("croissance", year)

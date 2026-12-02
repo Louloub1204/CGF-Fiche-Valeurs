@@ -13,9 +13,12 @@ from email.utils import parsedate_to_datetime
 import requests
 
 from . import config
-from .utils import clamp, is_num, strip_accents
+from .utils import clamp, describe_error, is_num, strip_accents
 
 RSS = "https://news.google.com/rss/search?q={q}&hl=fr&gl={gl}&ceid={gl}:fr"
+# Source de secours si Google Actualités refuse la requête (fréquent depuis les hébergeurs cloud)
+RSS_BING = "https://www.bing.com/news/search?q={q}&format=rss&setlang=fr&cc={gl}"
+HEADERS = {"User-Agent": "Mozilla/5.0 FicheValeurBRVM/1.1", "Accept": "application/rss+xml, application/xml, text/xml"}
 
 POSITIVE = [
     "hausse", "progresse", "progression", "croissance", "benefice", "record", "amelior", "rebond",
@@ -63,6 +66,7 @@ class News:
     pending_major: list[str] = field(default_factory=list)
     user_notes: str = ""
     error: str = ""
+    source_note: str = ""   # renseigné quand la source de secours a été utilisée
 
 
 def _norm(t: str) -> str:
@@ -98,16 +102,29 @@ def fetch_news(ticker: str, name: str, country: str = "CI", days: int = 365, lim
     if as_of is not None and as_of < date.today() - timedelta(days=4):
         # fenêtre d'un an se terminant à la date d'arrêté
         q = f'({terms} OR {ticker}) after:{as_of - timedelta(days=days):%Y-%m-%d} before:{as_of + timedelta(days=1):%Y-%m-%d}'
+    failures: list[str] = []
     try:
-        url = RSS.format(q=urllib.parse.quote(q), gl=gl)
-        r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0 FicheValeurBRVM/1.0"})
+        r = requests.get(RSS.format(q=urllib.parse.quote(q), gl=gl), timeout=15, headers=HEADERS)
         r.raise_for_status()
-        content = r.content
+        news = parse_rss(r.content, ticker, name, limit, as_of)
+        news.query = q
+        return news
     except Exception as exc:
-        return News(query=q, error=f"Actualités indisponibles ({type(exc).__name__}).")
-    news = parse_rss(content, ticker, name, limit, as_of)
-    news.query = q
-    return news
+        failures.append(f"Google Actualités : {describe_error(exc)}")
+    # Repli : Bing Actualités (les opérateurs de date de Google ne sont pas reconnus, on filtre ensuite)
+    q_bing = f"{terms} OR {ticker}"
+    try:
+        r = requests.get(RSS_BING.format(q=urllib.parse.quote(q_bing), gl=gl), timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        news = parse_rss(r.content, ticker, name, limit, as_of, since_days=days)
+        news.query = q_bing
+        if not news.error:
+            news.source_note = f"Bing Actualités (Google Actualités indisponible : {failures[0].split(' : ', 1)[1]})"
+            return news
+        failures.append(f"Bing Actualités : {news.error}")
+    except Exception as exc:
+        failures.append(f"Bing Actualités : {describe_error(exc)}")
+    return News(query=q, error=f"Actualités indisponibles ({' ; '.join(failures)}).")
 
 
 GENERIC = {"cote", "ivoire", "ivoirienne", "societe", "banque", "bank", "africa", "afrique", "international",
@@ -126,22 +143,30 @@ def _relevant(t_norm: str, ticker: str, short: str) -> bool:
     return bool(phrase) and phrase in " ".join(re.findall(r"[a-z0-9]{3,}", t_norm))
 
 
-def parse_rss(content: bytes, ticker: str, name: str, limit: int = 25, as_of=None) -> News:
-    """Flux RSS Google Actualités -> articles pertinents, tonalité et événements."""
+def _source_of(it) -> str:
+    """Source d'un article : balise <source> (Google) ou <News:Source> (Bing, espace de noms)."""
+    src_el = it.find("source")
+    if src_el is None:
+        src_el = next((c for c in it if isinstance(c.tag, str) and c.tag.split("}")[-1].lower() == "source"), None)
+    return (src_el.text or "").strip() if src_el is not None else ""
+
+
+def parse_rss(content: bytes, ticker: str, name: str, limit: int = 25, as_of=None,
+              since_days: int | None = None) -> News:
+    """Flux RSS (Google ou Bing Actualités) -> articles pertinents, tonalité et événements."""
     news = News()
     short = _short_name(name)
     try:
         root = ET.fromstring(content)
     except Exception as exc:
-        news.error = f"Flux d'actualités illisible ({type(exc).__name__})."
+        news.error = f"Flux d'actualités illisible ({describe_error(exc)})."
         return news
     seen = set()
     for it in root.iter("item"):
         title = (it.findtext("title") or "").strip()
         if not title:
             continue
-        src_el = it.find("source")
-        source = (src_el.text or "").strip() if src_el is not None else ""
+        source = _source_of(it)
         if source and title.endswith(" - " + source):
             title = title[: -len(source) - 3].strip()
         key = strip_accents(title).lower()[:80]
@@ -163,6 +188,10 @@ def parse_rss(content: bytes, ticker: str, name: str, limit: int = 25, as_of=Non
     if as_of is not None:
         end = datetime(as_of.year, as_of.month, as_of.day, 23, 59, tzinfo=timezone.utc)
         news.items = [n for n in news.items if n.published is None or n.published <= end]
+    if since_days:
+        ref = as_of or date.today()
+        start = datetime(ref.year, ref.month, ref.day, tzinfo=timezone.utc) - timedelta(days=since_days)
+        news.items = [n for n in news.items if n.published is None or n.published >= start]
     news.items = news.items[:limit]
     _aggregate(news, as_of)
     return news
