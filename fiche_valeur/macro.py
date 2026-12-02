@@ -152,6 +152,24 @@ def analyse_macro(country: str, sector: str, online: bool = True, bceao: dict | 
                            f"disponibles, score macro calculé sur les autres critères.")
     year = date.today().year
     m.year = year
+    if data:
+        # Années absentes de la réponse FMI (projections non publiées pour le pays) : complétées par les
+        # valeurs embarquées quand elles existent, sinon signalées.
+        gap_filled = []
+        for k, ser in fb.items():
+            if k in data:
+                for y_, v_ in ser.items():
+                    if y_ not in m.data[k]:
+                        m.data[k][y_] = v_
+                        gap_filled.append(y_)
+        missing = [y_ for y_ in (year, year + 1) if y_ not in data.get("croissance", {})]
+        if missing:
+            yrs = " et ".join(str(y_) for y_ in missing)
+            done = sorted(set(gap_filled) & set(missing))
+            m.notes.append(
+                f"Le FMI ne publie pas de projection {yrs} pour {m.country_name} dans la base WEO actuelle"
+                + (f" ; valeurs embarquées utilisées pour {', '.join(map(str, done))}" if done else
+                   " ; dernière donnée publiée retenue pour le score macro") + ".")
     g, gy = m.value("croissance", year)
     inf, iy = m.value("inflation", year)
     debt, dy = m.value("dette_publique", year)

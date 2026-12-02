@@ -21,6 +21,7 @@ from fiche_valeur.market import load_market_base, load_price_file
 from fiche_valeur.parser import parse_workbook
 from fiche_valeur.partial import MANUAL_COLUMNS, empty_manual_table, figures_from_market_base, figures_from_table
 from fiche_valeur.pipeline import run_analysis
+from fiche_valeur.publications import category_of, year_summary
 from fiche_valeur.charia import rows_for_table
 from fiche_valeur.interim_file import build_template as build_interim_template, parse_interim_file
 from fiche_valeur.report_pdf import build_pdf
@@ -1042,6 +1043,8 @@ with tab_one:
         if md_rows:
             st.dataframe(pd.DataFrame(md_rows, index=[str(y0 - 1), f"{y0}p", f"{y0 + 1}p"]).T, width="stretch")
         st.caption(m.source)
+        for n_ in m.notes:
+            st.caption(n_)
         st.subheader("Publications officielles de la société")
         if a.interim is not None and a.interim.lines:
             rp = a.interim
@@ -1064,8 +1067,17 @@ with tab_one:
                 st.caption("Aucune publication exploitée : activez les données en ligne ou chargez le PDF du dernier "
                            "rapport d'activités dans l'onglet d'analyse.")
         if a.publications:
-            st.dataframe(pd.DataFrame([(p_.published.strftime("%d/%m/%Y") if p_.published else "", p_.title, p_.pdf_url)
-                                       for p_ in a.publications[:12]], columns=["Date", "Publication", "Document"]),
+            yr_ = (a.as_of or date.today()).year
+            rows_ = year_summary(a.publications, yr_)
+            if rows_:
+                kinds_ = pd.Series([r_[1] for r_ in rows_]).value_counts()
+                st.markdown(f"**Publications officielles {yr_}** ({len(rows_)}) : "
+                            + ", ".join(f"{k_.lower()} ({v_})" for k_, v_ in kinds_.items()) + ".")
+            else:
+                st.markdown(f"**Aucune publication officielle recensée en {yr_}** ; dernières publications :")
+                rows_ = [(p_.published.strftime("%d/%m/%Y") if p_.published else "", category_of(p_.title),
+                          p_.title, p_.pdf_url) for p_ in a.publications[:8]]
+            st.dataframe(pd.DataFrame(rows_, columns=["Date", "Nature", "Publication", "Document"]),
                          hide_index=True, width="stretch",
                          column_config={"Document": st.column_config.LinkColumn("Document", display_text="Ouvrir")})
         st.subheader("Actualités")

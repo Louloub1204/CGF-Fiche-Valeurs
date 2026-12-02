@@ -56,3 +56,78 @@ def test_news_both_sources_down_gives_precise_error():
         n = news_mod.fetch_news("SNTS", "SONATEL SENEGAL", "SN")
     assert "Google Actualités : HTTPError 429, trop de requêtes" in n.error
     assert "Bing Actualités : HTTPError 429" in n.error
+
+
+SNTS_PAGE = """<html><body>
+<b>Semaine du 26 Octobre au 01 Novembre 2026</b>
+<div>29/10/2026</div>
+<a href="/common/actualite/afficher-fichier/29-10-2026-sonatel-sn-rapport-d-activites-3e-trimestre-2026"
+   title="Consulter le document au format PDF">SONATEL SN : Rapport d'activités - 3e trimestre 2026</a>
+<div>29/07/2026</div>
+<a href="/common/actualite/afficher-fichier/sonatel-sn-communique-changement-importa">SONATEL SN : Communiqué - Changement important dans la Direction</a>
+<div>23/04/2026</div>
+<a href="/common/actualite/afficher-fichier/23-04-2026-sonatel-sn-paiement-de-dividendes-exercice-2025">SONATEL SN : Paiement de dividendes - Exercice 2025</a>
+<div>16/02/2026</div>
+<a href="/common/actualite/afficher-fichier/16-02-2026-sonatel-sn-etats-financiers-2025">SONATEL SN : Etats financiers 2025</a>
+<div>31/10/2025</div>
+<a href="/common/actualite/afficher-fichier/31-10-2025-sonatel-sn-rapport-dactivites-3eme-trimestre-2025">SONATEL SN : Rapport d'activités - 3ème trimestre 2025</a>
+<a href="/common/actualite/index/SNTS?page=2">Suiv. »</a>
+</body></html>"""
+
+
+def test_ticker_page_listing_and_year_summary():
+    from datetime import date
+    from fiche_valeur import publications as pb
+    pubs = pb.parse_listing(SNTS_PAGE)
+    assert len(pubs) == 5
+    undated = next(p for p in pubs if "Direction" in p.title)
+    assert undated.published == date(2026, 7, 29)                  # date lue au-dessus du lien
+    t3 = next(p for p in pubs if p.period == "T3 2026")
+    assert t3.kind == "interim"
+    assert next(p for p in pubs if "Etats financiers" in p.title).kind == "annuel"
+    rows = pb.year_summary(pubs, 2026)
+    assert [r[1] for r in rows] == ["Rapport d'activités", "Gouvernance", "Dividende", "États financiers"]
+    assert rows[0][2] == "Rapport d'activités - 3e trimestre 2026"
+
+
+def test_find_publications_uses_ticker_page():
+    from fiche_valeur import market, publications as pb
+    market._CACHE.clear()
+    urls = []
+
+    class _S:
+        def get(self, url, **kw):
+            urls.append(url)
+            r = _Resp(200)
+            r.text = SNTS_PAGE if "page=1" in url and "/index/SNTS" in url else "<html></html>"
+            return r
+
+    with mock.patch.object(market, "_session", return_value=_S()), mock.patch.object(pb.time, "sleep"):
+        pubs = pb.find_publications("SNTS", errors=[])
+    assert "/common/actualite/index/SNTS?page=1" in urls[0]
+    assert len(pubs) == 5
+    market._CACHE.clear()
+
+
+def test_imf_missing_projection_years_are_flagged():
+    from fiche_valeur import config, macro
+
+    macro._IMF_CACHE.clear(); macro._IMF_LAST_FAILURE.clear()
+
+    def fake_get(self, url, **kw):
+        ind = url.split("/")[-2]
+        return _ImfResp({"values": {ind: {"SEN": {"2024": 6.5, "2025": 6.7}}}})
+
+    class _ImfResp(_Resp):
+        def __init__(self, payload):
+            super().__init__(200)
+            self._p = payload
+
+        def json(self):
+            return self._p
+
+    with mock.patch.object(requests.Session, "get", fake_get):
+        m = macro.analyse_macro("SN", config.TEL, online=True, errors=[])
+    assert any("ne publie pas de projection" in n for n in m.notes)
+    assert m.value("croissance", m.year)[0] == 6.7
+    macro._IMF_CACHE.clear(); macro._IMF_LAST_FAILURE.clear()

@@ -26,6 +26,8 @@ from .utils import describe_error, is_num, norm_label, strip_accents, to_float
 
 BASE = "https://www.richbourse.com"
 LIST_URL = BASE + "/common/actualite-categorie/index/etats-financiers?page={page}"
+# Page des publications d'un titre (toutes catégories), ex. /common/actualite/index/SNTS?page=1
+TICKER_URL = BASE + "/common/actualite/index/{ticker}?page={page}"
 MAX_PDF_BYTES = 20 * 1024 * 1024
 
 
@@ -165,6 +167,9 @@ def period_of_title(title: str) -> tuple[str, str]:
     m = re.search(r"EXERCICE\s+(20\d\d)", n)
     if m and ("ETATS FINANCIERS" in n or "RAPPORT ANNUEL" in n or "COMPTES" in n):
         return "annuel", f"Exercice {m.group(1)}"
+    m = re.search(r"(?:ETATS FINANCIERS|RAPPORT ANNUEL|COMPTES ANNUELS)\D{0,20}(20\d\d)", n)
+    if m and "COMMISSAIRES" not in n and "ATTESTATION" not in n:
+        return "annuel", f"Exercice {m.group(1)}"
     if "RAPPORT D ACTIVITE" in n:
         m = re.search(r"(20\d\d)", n)
         return "interim", m.group(1) if m else ""
@@ -174,6 +179,21 @@ def period_of_title(title: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 # Liste des publications (pages HTML)
 # ---------------------------------------------------------------------------
+_DATE_TXT = re.compile(r"(\d{2})/(\d{2})/(20\d\d)")
+
+
+def _date_near(a) -> date | None:
+    """Date affichée au-dessus du lien (« 29/10/2026 ») quand l'adresse n'en contient pas."""
+    node = a.find_previous(string=_DATE_TXT)
+    if node is None:
+        return None
+    m = _DATE_TXT.search(str(node))
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+
+
 def parse_listing(html: str) -> list[Publication]:
     """Page de liste richbourse -> publications (intitulé, date, lien du PDF)."""
     from bs4 import BeautifulSoup
@@ -181,16 +201,21 @@ def parse_listing(html: str) -> list[Publication]:
     pubs: dict[str, Publication] = {}
     for a in soup.find_all("a", href=True):
         href = a["href"]
-        m = re.search(r"/common/actualite/(details|afficher-fichier)/((\d{2})-(\d{2})-(\d{4})-[\w\-]+)", href)
+        m = re.search(r"/common/actualite/(details|afficher-fichier)/([\w\-]+)", href)
         if not m:
             continue
         slug = m.group(2)
         pub = pubs.get(slug)
         if pub is None:
-            try:
-                d = date(int(m.group(5)), int(m.group(4)), int(m.group(3)))
-            except ValueError:
-                d = None
+            md = re.match(r"(\d{2})-(\d{2})-(\d{4})-", slug)
+            d = None
+            if md:
+                try:
+                    d = date(int(md.group(3)), int(md.group(2)), int(md.group(1)))
+                except ValueError:
+                    d = None
+            if d is None:
+                d = _date_near(a)
             pub = Publication(title="", published=d, pdf_url=f"{BASE}/common/actualite/afficher-fichier/{slug}")
             pubs[slug] = pub
         if m.group(1) == "details":
@@ -201,12 +226,46 @@ def parse_listing(html: str) -> list[Publication]:
     out = []
     for slug, pub in pubs.items():
         if not pub.title:      # intitulé reconstruit à partir de l'adresse
-            pub.title = slug[11:].replace("-", " ").upper()
+            pub.title = re.sub(r"^\d{2}-\d{2}-\d{4}-", "", slug).replace("-", " ").upper()
         pub.company = pub.title.split(" : ")[0].strip() if " : " in pub.title else ""
         pub.kind, pub.period = period_of_title(pub.title)
         out.append(pub)
     out.sort(key=lambda p: p.published or date(1900, 1, 1), reverse=True)
     return out
+
+
+# Nature d'une publication d'après son intitulé (ordre = priorité)
+CATEGORIES = [
+    ("Rapport d'activités", ("RAPPORT D ACTIVITE", "RAPPORT DACTIVITE", "RAPPORT TRIMESTRIEL", "RAPPORT SEMESTRIEL")),
+    ("Commissaires aux comptes", ("COMMISSAIRES AUX COMPTES", "ATTESTATION")),
+    ("États financiers", ("ETATS FINANCIERS", "RAPPORT ANNUEL", "COMPTES ANNUELS")),
+    ("Dividende", ("DIVIDENDE",)),
+    ("Assemblée générale", ("ASSEMBLEE GENERALE", "CONVOCATION", "RESOLUTION")),
+    ("Opération sur capital", ("FRACTIONNEMENT", "AUGMENTATION DE CAPITAL", "SPLIT")),
+    ("Notation financière", ("NOTATION",)),
+    ("Gouvernance", ("DIRECTION", "NOMINATION", "CONSEIL D ADMINISTRATION")),
+    ("Transaction", ("TRANSACTION",)),
+    ("Communiqué", ("COMMUNIQUE", "PRESS RELEASE")),
+]
+
+
+def category_of(title: str) -> str:
+    n = norm_label(title)
+    for label, keys in CATEGORIES:
+        if any(k in n for k in keys):
+            return label
+    return "Autre avis"
+
+
+def year_summary(pubs: list[Publication], year: int) -> list[tuple[str, str, str, str]]:
+    """Publications officielles d'une année : (date, nature, intitulé sans le nom de la société, lien)."""
+    rows = []
+    for p in pubs:
+        if p.published is None or p.published.year != year:
+            continue
+        title = p.title.split(" : ", 1)[1].strip() if " : " in p.title else p.title
+        rows.append((p.published.strftime("%d/%m/%Y"), category_of(p.title), title, p.pdf_url))
+    return rows
 
 
 def _ticker_of_pub(pub: Publication) -> str | None:
@@ -243,6 +302,35 @@ def find_publications(ticker: str, max_pages: int = 15, months: int = 18,
         return _cached(f"rb:list:{n}", run)
 
     limit = date.today().toordinal() - months * 31
+
+    # 1. Page dédiée au titre (toutes les publications de la société, les plus récentes d'abord)
+    def tpage(n: int) -> list[Publication] | None:
+        def run():
+            try:
+                r = _session().get(TICKER_URL.format(ticker=ticker, page=n), timeout=TIMEOUT,
+                                   headers={"Referer": BASE + "/common/actualite/index"})
+                r.raise_for_status()
+            except Exception as exc:
+                if errors is not None:
+                    errors.append(f"richbourse.com (publications {ticker}, page {n}) : {describe_error(exc)}"[:200])
+                return None
+            return parse_listing(r.text)
+        return _cached(f"rb:tk:{ticker}:{n}", run)
+
+    own: list[Publication] = []
+    for n in range(1, 4):
+        pubs = tpage(n)
+        if not pubs:
+            break
+        own += [p for p in pubs if p.pdf_url not in {q.pdf_url for q in own}]
+        oldest = min((p.published for p in pubs if p.published), default=None)
+        if oldest and oldest.toordinal() < limit:
+            break
+        time.sleep(0.2)
+    if own:
+        return own
+
+    # 2. Repli : rubrique « États financiers », publications repérées par leur intitulé
     found: list[Publication] = []
     for n in range(1, max_pages + 1):
         pubs = page(n)
