@@ -156,6 +156,8 @@ def run_analysis(wb: Workbook | None, ticker: str, settings: Settings | None = N
     news = fetch_news(ticker, c.name, c.country, as_of=as_of) if st.en_ligne else News(error="Mode hors ligne : actualités non consultées.")
     if news.error and st.en_ligne:
         errors.append(news.error)
+    elif news.source_note:
+        errors.append(f"Actualités : source de secours utilisée, {news.source_note}.")
     add_user_notes(news, user_notes)
     step("Synthèse et signal")
     pillars = clamp_pillars(pillar_dict(val, fd, tech, mac, news))

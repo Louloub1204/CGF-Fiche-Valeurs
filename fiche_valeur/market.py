@@ -32,7 +32,7 @@ import pandas as pd
 import requests
 
 from . import config
-from .utils import is_num, norm_header, norm_label, strip_accents, to_float
+from .utils import describe_error, is_num, norm_header, norm_label, strip_accents, to_float
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 FicheValeurBRVM/1.0")
@@ -480,7 +480,7 @@ def fetch_sikafinance_history(ticker: str, country: str | None = None, years: in
                 got = _sika_chunk(s, sym, a, b)
             except Exception as exc:  # réseau, 403, JSON invalide
                 if errors is not None:
-                    errors.append(f"sikafinance ({sym}) : {type(exc).__name__} {exc}"[:200])
+                    errors.append(f"sikafinance ({sym}) : {describe_error(exc)} {exc}"[:200])
                 if k == 0:
                     return None
                 break
@@ -560,7 +560,7 @@ def fetch_brvm_capitalisations(errors: list[str] | None = None) -> pd.DataFrame 
             r.raise_for_status()
         except Exception as exc:
             if errors is not None:
-                errors.append(f"brvm.org capitalisations : {type(exc).__name__} {exc}"[:200])
+                errors.append(f"brvm.org capitalisations : {describe_error(exc)} {exc}"[:200])
             return None
         df = parse_capitalisations(r.text)
         if df is None and errors is not None:
@@ -621,7 +621,7 @@ def fetch_dividends_online(ticker: str, name: str, errors: list[str] | None = No
                 r.raise_for_status()
             except Exception as exc:
                 if errors is not None and page == 0:
-                    errors.append(f"brvm.org dividendes : {type(exc).__name__}"[:200])
+                    errors.append(f"brvm.org dividendes : {describe_error(exc)}"[:200])
                 break
             tables = _html_tables(r.text)
             hit_any = False
@@ -666,7 +666,7 @@ def fetch_dividends_online(ticker: str, name: str, errors: list[str] | None = No
                         found.append(Dividend(d.year - 1 if d else None, m, d, "sikafinance"))
         except Exception as exc:
             if errors is not None:
-                errors.append(f"sikafinance dividendes : {type(exc).__name__}"[:200])
+                errors.append(f"sikafinance dividendes : {describe_error(exc)}"[:200])
         return found
     return _cached(f"div:{ticker}", run)
 
@@ -680,7 +680,7 @@ def fetch_usd_xof(errors: list[str] | None = None) -> float | None:
             return config.EUR_XOF / eurusd
         except Exception as exc:
             if errors is not None:
-                errors.append(f"taux EUR/USD : {type(exc).__name__}")
+                errors.append(f"taux EUR/USD : {describe_error(exc)}")
             return None
     return _cached("fx:usd", run)
 

@@ -19,7 +19,7 @@ import pandas as pd
 
 from . import config
 from .parser import CompanyData, normalise_sector
-from .utils import is_num, norm_label, to_float
+from .utils import describe_error, is_num, norm_label, to_float
 
 SIKA_SOCIETE = "https://www.sikafinance.com/marches/societe/{sym}"
 
@@ -184,7 +184,7 @@ def fetch_sika_societe(ticker: str, country: str | None = None, errors: list[str
             r.raise_for_status()
         except Exception as exc:
             if errors is not None:
-                errors.append(f"sikafinance fiche société {ticker} : {type(exc).__name__}"[:200])
+                errors.append(f"sikafinance fiche société {ticker} : {describe_error(exc)}"[:200])
             return None
         kf = parse_sika_societe(r.text)
         if kf is None and errors is not None:

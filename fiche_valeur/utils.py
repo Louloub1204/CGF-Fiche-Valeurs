@@ -257,3 +257,19 @@ def fmt_date_fr(d) -> str:
         return f"{d.day} {mois[d.month - 1]} {d.year}"
     except Exception:
         return str(d)
+
+
+_HTTP_HINTS = {401: "accès refusé", 403: "accès refusé par le site", 404: "page introuvable",
+               429: "trop de requêtes", 500: "erreur du serveur", 502: "passerelle indisponible",
+               503: "service indisponible", 504: "délai dépassé côté serveur"}
+
+
+def describe_error(exc: BaseException) -> str:
+    """Libellé court d'une erreur d'accès en ligne, avec le code HTTP quand il existe
+    (ex. « HTTPError 403, accès refusé par le site », « Timeout », « ConnectionError »)."""
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    name = type(exc).__name__
+    if code:
+        hint = _HTTP_HINTS.get(int(code))
+        return f"{name} {code}, {hint}" if hint else f"{name} {code}"
+    return name

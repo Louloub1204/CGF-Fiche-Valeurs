@@ -1034,7 +1034,7 @@ with tab_one:
         st.subheader(f"{m.country_name}")
         st.write(tx.get("macro", ""))
         y0 = m.year
-        md_rows = {lab: [m.data.get(key_, {}).get(y_) for y_ in (y0 - 1, y0, y0 + 1)]
+        md_rows = {lab: [fmt_num(m.data.get(key_, {}).get(y_), 1) for y_ in (y0 - 1, y0, y0 + 1)]
                    for key_, lab in (("croissance", "Croissance du PIB réel (%)"), ("inflation", "Inflation (%)"),
                                      ("dette_publique", "Dette publique / PIB (%)"),
                                      ("solde_budgetaire", "Solde budgétaire / PIB (%)"),
@@ -1053,14 +1053,24 @@ with tab_one:
                                       columns=["Indicateur (Mds FCFA)", rp.period or "N", rp.period_prev or "N-1",
                                                "Variation"]), hide_index=True, width="stretch")
         else:
-            st.caption("Aucune publication exploitée : activez les données en ligne ou chargez le PDF du dernier "
-                       "rapport d'activités dans l'onglet d'analyse.")
+            pub_errs = [e_ for e_ in a.errors if e_.startswith(("richbourse.com", "Publication "))]
+            if settings.en_ligne and pub_errs:
+                st.caption("Aucune publication exploitée : " + " ; ".join(pub_errs[:3])
+                           + ". Vous pouvez charger le PDF du dernier rapport d'activités dans l'onglet d'analyse.")
+            elif settings.en_ligne:
+                st.caption("Aucune publication exploitable trouvée sur richbourse.com pour ce titre sur les 18 derniers "
+                           "mois. Vous pouvez charger le PDF du dernier rapport d'activités dans l'onglet d'analyse.")
+            else:
+                st.caption("Aucune publication exploitée : activez les données en ligne ou chargez le PDF du dernier "
+                           "rapport d'activités dans l'onglet d'analyse.")
         if a.publications:
             st.dataframe(pd.DataFrame([(p_.published.strftime("%d/%m/%Y") if p_.published else "", p_.title, p_.pdf_url)
                                        for p_ in a.publications[:12]], columns=["Date", "Publication", "Document"]),
                          hide_index=True, width="stretch",
                          column_config={"Document": st.column_config.LinkColumn("Document", display_text="Ouvrir")})
         st.subheader("Actualités")
+        if a.news.source_note:
+            st.caption(f"Source : {a.news.source_note}.")
         if a.news.items:
             st.dataframe(pd.DataFrame([(n_.published.strftime("%d/%m/%Y") if n_.published else "", n_.source,
                                         n_.title, n_.link) for n_ in a.news.items],

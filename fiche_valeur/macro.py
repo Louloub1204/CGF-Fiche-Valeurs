@@ -14,7 +14,7 @@ from datetime import date
 import requests
 
 from . import config
-from .utils import clamp, is_num, scale
+from .utils import clamp, describe_error, is_num, scale
 
 IMF_API = "https://www.imf.org/external/datamapper/api/v1/{ind}/{iso3}"
 IMF_HEADERS = {"User-Agent": "FicheValeurBRVM/1.1 (+https://cgf-fiche-valeurs.streamlit.app)",
@@ -76,11 +76,6 @@ class Macro:
         return s[y], y
 
 
-def _describe(exc: Exception) -> str:
-    code = getattr(getattr(exc, "response", None), "status_code", None)
-    return f"{type(exc).__name__} {code}" if code else type(exc).__name__
-
-
 def _fetch_indicator(session: requests.Session, ind: str, iso3: str) -> dict[int, float]:
     """Une série FMI ; une seconde tentative après une courte pause si le serveur répond en erreur."""
     last: Exception | None = None
@@ -118,7 +113,7 @@ def fetch_imf(iso3: str, errors: list[str] | None = None) -> dict[str, dict[int,
                 if series:
                     out[key] = series
             except Exception as exc:
-                failed.append(f"{ind} : {_describe(exc)}")
+                failed.append(f"{ind} : {describe_error(exc)}")
                 if not out:          # le premier appel échoue : API inaccessible, on s'arrête là
                     break
     if failed and errors is not None:
