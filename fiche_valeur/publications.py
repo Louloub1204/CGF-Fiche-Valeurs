@@ -280,46 +280,91 @@ def _ticker_of_pub(pub: Publication) -> str | None:
     return None
 
 
+# Délais richbourse : le site peut être lent depuis certains hébergeurs (Streamlit Cloud)
+RB_TIMEOUT = (10, 45)          # (connexion, lecture) en secondes
+RB_RETRY_DELAY = 600           # après un échec complet, pas de nouvel essai pendant 10 minutes
+SIKA_COMMUNIQUES = "https://www.sikafinance.com/marches/communiques_brvm"
+_HTML_CACHE: dict[str, tuple[float, str]] = {}
+_SITE_DOWN: dict[str, tuple[float, str]] = {}
+HTML_TTL = 3600
+
+
+def _get_html(url: str, site: str, label: str, errors: list[str] | None, referer: str = "") -> str | None:
+    """Page HTML avec deux tentatives ; succès mis en cache 1 h, échec mémorisé 10 min (sans bloquer
+    les autres sites)."""
+    from .market import _session
+    now = time.time()
+    hit = _HTML_CACHE.get(url)
+    if hit and now - hit[0] < HTML_TTL:
+        return hit[1]
+    down = _SITE_DOWN.get(site)
+    if down and now - down[0] < RB_RETRY_DELAY:
+        if errors is not None:
+            errors.append(f"{site} ({label}) : {down[1]} (échec récent, nouvel essai dans quelques minutes)"[:200])
+        return None
+    last = ""
+    for attempt in range(2):
+        try:
+            r = _session().get(url, timeout=RB_TIMEOUT, headers={"Referer": referer} if referer else None)
+            r.raise_for_status()
+            _HTML_CACHE[url] = (time.time(), r.text)
+            _SITE_DOWN.pop(site, None)
+            return r.text
+        except Exception as exc:
+            last = describe_error(exc)
+            if attempt == 0:
+                time.sleep(2.0)
+    _SITE_DOWN[site] = (time.time(), last)
+    if errors is not None:
+        errors.append(f"{site} ({label}) : {last}, après deux essais"[:200])
+    return None
+
+
+def parse_sika_communiques(html: str) -> list[Publication]:
+    """Page « Communiqués officiels de la BRVM » de sikafinance : « ÉMETTEUR : NOM _ Intitulé » -> PDF."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    out: list[Publication] = []
+    seen = set()
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if "/docs/" not in href or not href.lower().endswith(".pdf"):
+            continue
+        url = href if href.startswith("http") else "https://www.sikafinance.com" + ("" if href.startswith("/") else "/") + href
+        if url in seen:
+            continue
+        seen.add(url)
+        text = a.get_text(" ", strip=True)
+        issuer, _, rest = text.partition(" : ")
+        name, _, doc = rest.partition(" _ ")
+        if not doc:
+            name, doc = issuer, rest or text
+        company = name.strip() or issuer.strip()
+        title = f"{company} : {doc.strip()}"
+        pub = Publication(title=title, published=_date_near(a), pdf_url=url, company=company)
+        if ticker_of_company(company) is None and ticker_of_company(issuer):
+            pub.company = issuer.strip()
+        pub.kind, pub.period = period_of_title(title)
+        out.append(pub)
+    out.sort(key=lambda p: p.published or date(1900, 1, 1), reverse=True)
+    return out
+
+
 def find_publications(ticker: str, max_pages: int = 15, months: int = 18,
                       errors: list[str] | None = None) -> list[Publication]:
-    """Publications de la société (les plus récentes d'abord), sur les pages de liste récentes."""
-    from .market import TIMEOUT, _cached, _session
+    """Publications de la société (les plus récentes d'abord).
 
-    def page(n: int) -> list[Publication] | None:
-        def run():
-            try:
-                r = _session().get(LIST_URL.format(page=n), timeout=TIMEOUT,
-                                   headers={"Referer": BASE + "/common/actualite/index"})
-                r.raise_for_status()
-            except Exception as exc:
-                if errors is not None:
-                    errors.append(f"richbourse.com (liste des publications, page {n}) : {describe_error(exc)}"[:200])
-                return None
-            pubs = parse_listing(r.text)
-            if not pubs and errors is not None and n == 1:
-                errors.append("richbourse.com : aucune publication reconnue (page protégée ou structure modifiée).")
-            return pubs
-        return _cached(f"rb:list:{n}", run)
-
+    1. page du titre sur richbourse.com (/common/actualite/index/<SYMBOLE>) ;
+    2. sinon rubrique « États financiers » de richbourse.com ;
+    3. si richbourse.com ne répond pas : communiqués récents de sikafinance.com (environ un mois)."""
     limit = date.today().toordinal() - months * 31
-
-    # 1. Page dédiée au titre (toutes les publications de la société, les plus récentes d'abord)
-    def tpage(n: int) -> list[Publication] | None:
-        def run():
-            try:
-                r = _session().get(TICKER_URL.format(ticker=ticker, page=n), timeout=TIMEOUT,
-                                   headers={"Referer": BASE + "/common/actualite/index"})
-                r.raise_for_status()
-            except Exception as exc:
-                if errors is not None:
-                    errors.append(f"richbourse.com (publications {ticker}, page {n}) : {describe_error(exc)}"[:200])
-                return None
-            return parse_listing(r.text)
-        return _cached(f"rb:tk:{ticker}:{n}", run)
+    ref = BASE + "/common/actualite/index"
 
     own: list[Publication] = []
     for n in range(1, 4):
-        pubs = tpage(n)
+        html = _get_html(TICKER_URL.format(ticker=ticker, page=n), "richbourse.com",
+                         f"publications {ticker}, page {n}", errors if n == 1 else None, ref)
+        pubs = parse_listing(html) if html else []
         if not pubs:
             break
         own += [p for p in pubs if p.pdf_url not in {q.pdf_url for q in own}]
@@ -330,20 +375,35 @@ def find_publications(ticker: str, max_pages: int = 15, months: int = 18,
     if own:
         return own
 
-    # 2. Repli : rubrique « États financiers », publications repérées par leur intitulé
     found: list[Publication] = []
-    for n in range(1, max_pages + 1):
-        pubs = page(n)
-        if not pubs:
-            break
-        found += [p for p in pubs if _ticker_of_pub(p) == ticker]
-        oldest = min((p.published for p in pubs if p.published), default=None)
-        if oldest and oldest.toordinal() < limit:
-            break
-        kinds = {p.kind for p in found}
-        if "annuel" in kinds and "interim" in kinds and len(found) >= 3:
-            break
-        time.sleep(0.2)
+    if "richbourse.com" not in _SITE_DOWN:
+        for n in range(1, max_pages + 1):
+            html = _get_html(LIST_URL.format(page=n), "richbourse.com", f"liste des publications, page {n}",
+                             errors, ref)
+            pubs = parse_listing(html) if html else []
+            if not pubs:
+                if html is not None and n == 1 and errors is not None:
+                    errors.append("richbourse.com : aucune publication reconnue (page protégée ou structure modifiée).")
+                break
+            found += [p for p in pubs if _ticker_of_pub(p) == ticker]
+            oldest = min((p.published for p in pubs if p.published), default=None)
+            if oldest and oldest.toordinal() < limit:
+                break
+            kinds = {p.kind for p in found}
+            if "annuel" in kinds and "interim" in kinds and len(found) >= 3:
+                break
+            time.sleep(0.2)
+    if found or "richbourse.com" not in _SITE_DOWN:
+        return found
+
+    # 3. Secours : communiqués officiels relayés par sikafinance (liste récente, liens PDF directs)
+    html = _get_html(SIKA_COMMUNIQUES, "sikafinance.com", "communiqués BRVM", errors)
+    if html:
+        sika = [p for p in parse_sika_communiques(html) if _ticker_of_pub(p) == ticker]
+        if errors is not None:
+            errors.append(f"Publications : richbourse.com indisponible, communiqués récents de sikafinance.com "
+                          f"utilisés ({len(sika)} pour {ticker}).")
+        return sika
     return found
 
 
@@ -478,26 +538,33 @@ def parse_report_pdf(data: bytes, title: str = "", source: str = "", url: str = 
 
 def fetch_report(pub: Publication, errors: list[str] | None = None) -> InterimReport | None:
     from .market import TIMEOUT, _cached, _session
+    host = "sikafinance.com" if "sikafinance.com" in pub.pdf_url else "richbourse.com"
 
     def run():
         try:
-            r = _session().get(pub.pdf_url, timeout=TIMEOUT + 10, headers={"Referer": pub.detail_url or BASE})
+            r = _session().get(pub.pdf_url, timeout=(10, TIMEOUT + 40),
+                               headers={"Referer": pub.detail_url or (BASE if host == "richbourse.com" else "")})
             r.raise_for_status()
             data = r.content[:MAX_PDF_BYTES]
         except Exception as exc:
             if errors is not None:
-                errors.append(f"richbourse.com (document {pub.period or pub.title[:40]}) : {describe_error(exc)}"[:200])
+                errors.append(f"{host} (document {pub.period or pub.title[:40]}) : {describe_error(exc)}"[:200])
             return None
         if not data.startswith(b"%PDF"):
             if errors is not None:
-                errors.append("richbourse.com : le document n'est pas un PDF (accès protégé ?).")
+                errors.append(f"{host} : le document n'est pas un PDF (accès protégé ?).")
             return None
-        rep = parse_report_pdf(data, pub.title, "richbourse.com (publication officielle)", pub.pdf_url, pub.published)
+        rep = parse_report_pdf(data, pub.title, f"{host} (publication officielle)", pub.pdf_url, pub.published)
         if rep is None and errors is not None:
             errors.append(f"Publication « {pub.title[:80]} » : tableau d'indicateurs non reconnu "
                           f"(document scanné ou mise en page atypique).")
         return rep
-    return _cached(f"rb:pdf:{pub.pdf_url}", run, ttl=24 * 3600)
+    key = f"rb:pdf:{pub.pdf_url}"
+    rep = _cached(key, run, ttl=24 * 3600)
+    if rep is None:                      # un échec n'est pas mémorisé : nouvel essai à la prochaine analyse
+        from .market import _CACHE
+        _CACHE.pop(key, None)
+    return rep
 
 
 def fetch_url_report(url: str, errors: list[str] | None = None) -> InterimReport | None:

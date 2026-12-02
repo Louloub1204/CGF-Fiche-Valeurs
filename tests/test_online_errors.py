@@ -102,11 +102,46 @@ def test_find_publications_uses_ticker_page():
             r.text = SNTS_PAGE if "page=1" in url and "/index/SNTS" in url else "<html></html>"
             return r
 
+    pb._HTML_CACHE.clear(); pb._SITE_DOWN.clear()
     with mock.patch.object(market, "_session", return_value=_S()), mock.patch.object(pb.time, "sleep"):
         pubs = pb.find_publications("SNTS", errors=[])
     assert "/common/actualite/index/SNTS?page=1" in urls[0]
     assert len(pubs) == 5
-    market._CACHE.clear()
+    market._CACHE.clear(); pb._HTML_CACHE.clear(); pb._SITE_DOWN.clear()
+
+
+SIKA_PAGE = """<table><tr><td>30/11/2026</td><td><a href="https://www.sikafinance.com/docs/unilever-ci-unilever--transactions-sur-dossier.pdf">UNILEVER CI : UNILEVER _ Transactions Sur Dossier</a></td></tr>
+<tr><td>29/10/2026</td><td><a href="/docs/sonatel-sonatel-sn--rapport-dactivites--3e-trimestre-2026.pdf">SONATEL : SONATEL SN _ Rapport d'activités - 3e trimestre 2026</a></td></tr></table>"""
+
+
+def test_richbourse_timeout_falls_back_to_sikafinance():
+    from datetime import date
+    from fiche_valeur import market, publications as pb
+    pb._HTML_CACHE.clear(); pb._SITE_DOWN.clear()
+    urls = []
+
+    class _S:
+        def get(self, url, **kw):
+            urls.append(url)
+            if "richbourse" in url:
+                raise requests.ReadTimeout("lent")
+            r = _Resp(200)
+            r.text = SIKA_PAGE
+            return r
+
+    errors = []
+    with mock.patch.object(market, "_session", return_value=_S()), mock.patch.object(pb.time, "sleep"):
+        pubs = pb.find_publications("SNTS", errors=errors)
+        # deuxième appel : richbourse n'est pas réinterrogé pendant 10 minutes
+        n_before = sum("richbourse" in u for u in urls)
+        pb.find_publications("SNTS", errors=[])
+    assert n_before == 2                                     # page du titre, deux essais, pas de liste générale
+    assert sum("richbourse" in u for u in urls) == n_before
+    assert len(pubs) == 1 and pubs[0].period == "T3 2026" and pubs[0].published == date(2026, 10, 29)
+    assert pubs[0].pdf_url.startswith("https://www.sikafinance.com/docs/")
+    assert any("ReadTimeout, après deux essais" in e for e in errors)
+    assert any("sikafinance.com utilisés (1 pour SNTS)" in e for e in errors)
+    pb._HTML_CACHE.clear(); pb._SITE_DOWN.clear()
 
 
 def test_imf_missing_projection_years_are_flagged():
