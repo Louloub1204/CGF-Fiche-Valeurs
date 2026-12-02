@@ -1056,7 +1056,7 @@ with tab_one:
                                       columns=["Indicateur (Mds FCFA)", rp.period or "N", rp.period_prev or "N-1",
                                                "Variation"]), hide_index=True, width="stretch")
         else:
-            pub_errs = [e_ for e_ in a.errors if e_.startswith(("richbourse.com", "Publication "))]
+            pub_errs = [e_ for e_ in a.errors if e_.startswith(("richbourse.com", "Publication ", "sikafinance.com (communiqués", "sikafinance.com (document"))]
             if settings.en_ligne and pub_errs:
                 st.caption("Aucune publication exploitée : " + " ; ".join(pub_errs[:3])
                            + ". Vous pouvez charger le PDF du dernier rapport d'activités dans l'onglet d'analyse.")
