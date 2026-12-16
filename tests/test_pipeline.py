@@ -500,6 +500,10 @@ def test_sheet_name_resolution(tmp_path):
     from fiche_valeur.parser import resolve_ticker
     assert resolve_ticker("Filtisac") == "FTSC" and resolve_ticker("FTSC CI") == "FTSC"
     assert resolve_ticker("BOA Niger") == "BOAN" and resolve_ticker("Total Sénégal") == "TTLS"
+    # filiale d'un groupe coté dans un autre pays : pas rattachée au titre du groupe (CBIBJ n'est pas CBIBF)
+    assert resolve_ticker("CBIBJ", ["Coris Bank International Bénin (CBIBJ) - États financiers (en millions FCFA)"]) == "CBIBJ"
+    assert resolve_ticker("CBICI", ["Coris Bank International Côte d'Ivoire (CBICI) - États financiers"]) == "CBICI"
+    assert resolve_ticker("Coris Bank", ["Coris Bank International Burkina Faso - États financiers"]) == "CBIBF"
     # libellés en colonne B, feuille nommée par la raison sociale
     book = openpyxl.Workbook()
     ws = book.active
@@ -782,6 +786,9 @@ def test_moteur_commun_regles_donnees(tmp_path):
     s = pd.Series([10000.0] * 30 + [1000.0] * 30, index=d)
     e = pd.Series([5000.0] * 20 + [2500.0] + [5000.0] * 39, index=d)
     adj, found = vc.ajuster_fractionnements(pd.DataFrame({"AAAA": s, "BBBB": e}))
+    assert found == [("AAAA", d[30].date(), 10)] and adj["AAAA"].max() == 1000.0
+    # cours entiers (colonne int64) : l'ajustement ne doit pas échouer sous pandas 3
+    adj, found = vc.ajuster_fractionnements(pd.DataFrame({"AAAA": s.astype("int64")}))
     assert found == [("AAAA", d[30].date(), 10)] and adj["AAAA"].max() == 1000.0
     # dividende exceptionnel : supérieur à 2,5 fois les précédents ET au bénéfice par action
     base = vc.BaseMarche(cours=pd.DataFrame({"AAAA": s}), dividendes={"AAAA": {2021: 100, 2022: 110, 2023: 120, 2024: 900}})
