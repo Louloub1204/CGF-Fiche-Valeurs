@@ -58,7 +58,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 # ---------------------------------------------------------------------------
 # Paramètres communs (modifiables dans les deux applications, alignées tant qu'ils restent identiques)
@@ -352,7 +352,7 @@ def ajuster_fractionnements(cours: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     """Détecte les fractionnements d'actions (baisse d'un facteur usuel en une séance, sans retour ensuite ; la
     variation quotidienne de la BRVM étant plafonnée, un tel saut ne peut venir du marché) et ajuste les cours
     antérieurs. Les dividendes de la base sont supposés déjà ajustés."""
-    adj = cours.copy()
+    adj = cours.astype(float)                             # colonne de cours entiers : division impossible sous pandas 3
     found = []
     for t in cours.columns:
         if t == INDICE:

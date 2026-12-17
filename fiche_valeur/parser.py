@@ -632,14 +632,24 @@ def resolve_ticker(sheet_name: str, head_texts: list[str] | None = None) -> str:
         if n in idx:
             return idx[n]
     # nom distinctif contenu dans le nom de feuille ou le titre (« Filtisac », « Etats financiers SONATEL »)
+    # Un groupe présent dans plusieurs pays (Coris, BOA...) ne se reconnaît pas à son seul nom : une feuille
+    # qui nomme un autre pays que celui du titre (« Coris Bank International Bénin (CBIBJ) ») n'est pas ce titre.
+    code_country = next((c for c in config.COUNTRIES if raw.endswith(c) and len(raw) > len(c) + 2), None)
     best = None
     for txt in texts:
         n = " " + norm_label(txt) + " "
+        named = {c for c, ref in config.COUNTRIES.items()
+                 if f" {norm_label(ref['nom'])} " in n or f" {norm_label(ref['nom']).split()[0]} " in n}
+        if code_country:
+            named.add(code_country)
         for alias, t in idx.items():
             key = [w for w in alias.split() if w not in GENERIC_WORDS]
             if not key:
                 continue
             if all(f" {w} " in n for w in key):
+                pays_t = config.TICKERS.get(t, {}).get("pays")
+                if named and pays_t and pays_t not in named:
+                    continue
                 if t.startswith("BOA"):            # les BOA se distinguent par le pays
                     pays = norm_label(config.COUNTRIES.get(config.TICKERS[t]["pays"], {}).get("nom", ""))
                     if pays.split()[0] not in n and not any(f" {c} " in n for c in (t[3:],)):
