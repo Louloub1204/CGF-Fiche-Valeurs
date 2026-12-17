@@ -35,7 +35,7 @@ STANDARDS: dict[str, dict] = {
     "Malaysia": {"base": "total actif", "ratios": [("Dette / actif", "V", 0.33), ("Trésorerie / actif", "W", 0.48)]},
 }
 
-BANK_TICKERS = {"SGBC", "SIBC", "NSBC", "ECOC", "BICC", "BOAB", "BOAS", "BOABF", "BOAM", "BOAC", "BOAN", "CBIBF",
+BANK_TICKERS = {"SGBC", "SIBC", "NSBC", "ECOC", "BICC", "BOAB", "BOAS", "BOABF", "BOAM", "BOAC", "BOAN", "CBIBF", "CBIBJ", "CBICI",
                 "ETI", "ETIT", "ORGT", "SAFC", "BICB", "BBGC"}
 ILLICIT_TICKERS = {"STBC": "Industrie du tabac", "LNBB": "Jeux de hasard et loterie",
                    "SLBC": "Production et distribution de boissons alcoolisées"}

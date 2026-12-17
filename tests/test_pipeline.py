@@ -504,6 +504,8 @@ def test_sheet_name_resolution(tmp_path):
     assert resolve_ticker("CBIBJ", ["Coris Bank International Bénin (CBIBJ) - États financiers (en millions FCFA)"]) == "CBIBJ"
     assert resolve_ticker("CBICI", ["Coris Bank International Côte d'Ivoire (CBICI) - États financiers"]) == "CBICI"
     assert resolve_ticker("Coris Bank", ["Coris Bank International Burkina Faso - États financiers"]) == "CBIBF"
+    assert config.guess_country("CBIBJ") == "BJ" and config.TICKERS["CBIBJ"]["pays"] == "BJ"
+    assert all(config.guess_country(t) == ref["pays"] for t, ref in config.TICKERS.items())
     # libellés en colonne B, feuille nommée par la raison sociale
     book = openpyxl.Workbook()
     ws = book.active
