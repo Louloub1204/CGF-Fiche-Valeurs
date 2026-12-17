@@ -112,6 +112,9 @@ TICKERS: dict[str, dict] = {
     "BOAS": {"nom": "BANK OF AFRICA SENEGAL", "pays": "SN", "secteur": FIN, "autres_noms": ['BANK OF AFRICA SN']},
     "CABC": {"nom": "SICABLE COTE D'IVOIRE", "pays": "CI", "secteur": IND, "autres_noms": ['SICABLE CI']},
     "CBIBF": {"nom": "CORIS BANK INTERNATIONAL BURKINA FASO", "pays": "BF", "secteur": FIN, "autres_noms": ['CORIS BANK INTERNATIONAL BF']},
+    # filiales Coris en cours d'introduction (OPV nov.-déc. 2026) : codes provisoires jusqu'à la première cotation
+    "CBIBJ": {"nom": "CORIS BANK INTERNATIONAL BENIN", "pays": "BJ", "secteur": FIN, "autres_noms": ['CORIS BANK INTERNATIONAL BN']},
+    "CBICI": {"nom": "CORIS BANK INTERNATIONAL COTE D'IVOIRE", "pays": "CI", "secteur": FIN, "autres_noms": ['CORIS BANK INTERNATIONAL CI']},
     "CFAC": {"nom": "CFAO MOTORS COTE D'IVOIRE", "pays": "CI", "secteur": CDI, "autres_noms": ['CFAO CI']},
     "CIEC": {"nom": "CIE COTE D'IVOIRE", "pays": "CI", "secteur": SPU, "autres_noms": ['CIE CI']},
     "ECOC": {"nom": "ECOBANK COTE D'IVOIRE", "pays": "CI", "secteur": FIN, "autres_noms": ['ECOBANK COTE DIVOIRE']},
@@ -223,6 +226,8 @@ def guess_country(ticker: str) -> str:
     t = ticker.upper()
     if t.endswith("BF"):
         return "BF"
+    if len(t) >= 5 and t[-2:] in COUNTRIES:              # code suffixé du pays : « CBIBJ », « CBICI »
+        return t[-2:]
     return {"C": "CI", "S": "SN", "B": "BJ", "T": "TG", "N": "NE", "M": "ML", "G": "GW"}.get(t[-1:], "CI")
 
 
