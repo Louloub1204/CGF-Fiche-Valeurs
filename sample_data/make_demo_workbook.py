@@ -290,20 +290,22 @@ def build_market(path: Path, seed: int = 7) -> None:
     wn = wb.create_sheet("Nb_titres")
     eq = [t for t in names if tickers[t][3]]
     wn.append(["", ""] + eq)
-    wn.append(["Flottant", ""] + [int(tickers[t][3] * tickers[t][4]) for t in eq])
-    wn.append(["Total", ""] + [tickers[t][3] for t in eq])
+    # libellés en colonnes A et B : la fiche lit la colonne A, le moteur commun (comme la base SMF) la colonne B
+    wn.append(["Flottant", "Titres flottants"] + [int(tickers[t][3] * tickers[t][4]) for t in eq])
+    wn.append(["Total", "Nombre de titres"] + [tickers[t][3] for t in eq])
     wm = wb.create_sheet("Moyenne_cours")
     wm.append(["", "Année"] + names)
     for y in (2023, 2024, 2025, 2026):
         idx = [i for i, d in enumerate(days) if d.year == y]
         wm.append(["", y] + [round(sum(prices[t][i] for i in idx) / len(idx), 2) for t in names])
-    wd = wb.create_sheet("Dividendes")
-    wd.append(["Ticker", "Exercice", "Dividende net", "Date de paiement"])
+    # même présentation que la base SMF (exercices en lignes, tickers en colonnes) : lisible par la fiche et par le
+    # moteur commun de valorisation, qui alignent ainsi leurs justes valeurs en démonstration
+    wd = wb.create_sheet("Historique_dividende")
     divs = {"DBQC": [380, 420, 460, 500], "DAGC": [480, 560, 620, 700], "DTLS": [1900, 2050, 2200, 2400],
             "DBQS": [120, 130, 0, 140], "DENC": [60, 55, 50, 45]}
-    for t, ds in divs.items():
-        for y, v in zip((2022, 2023, 2024, 2025), ds):
-            wd.append([t, y, v, date(y + 1, 7, 15)])
+    wd.append(["Date"] + list(divs))
+    for i, y in enumerate((2022, 2023, 2024, 2025)):
+        wd.append([y] + [ds[i] for ds in divs.values()])
     wb.save(path)
 
 

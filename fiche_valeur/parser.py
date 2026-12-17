@@ -837,7 +837,7 @@ def _build_company(ticker: str, sheet: str, lines: list[Line], years: list[int],
     unit_short = (unit_names.get(mult, f"x{mult:g}") + " " + cur_name).strip()
     comp = CompanyData(
         ticker=ticker, name=name, sheet=sheet, kind=kind, consolidated=consolidated,
-        sector=normalise_sector(None, ticker), country=ref.get("pays", "CI"),
+        sector=normalise_sector(None, ticker), country=ref.get("pays") or config.guess_country(ticker),
         currency=currency, unit_label=unit_short, multiplier=mult * fx,
         years=years, lines=lines, fields=fields, field_labels=labels, notes=notes,
     )
