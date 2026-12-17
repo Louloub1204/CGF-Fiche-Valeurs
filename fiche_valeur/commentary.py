@@ -263,7 +263,8 @@ def build_commentary(a) -> dict:
     if dec.entry_zone:
         j.append(f"Zone d'accumulation : {fmt_price(dec.entry_zone[0])} - {fmt_price(dec.entry_zone[1])}.")
     if is_num(dec.stop):
-        j.append(f"Niveau d'invalidation : {fmt_price(dec.stop)} (clôture sous ce seuil).")
+        j.append(f"Niveau d'invalidation : {fmt_price(dec.stop)} (clôture "
+                 f"{'au-dessus de' if getattr(dec, 'stop_above', False) else 'sous'} ce seuil).")
     j.append(SIGNAL_DEFINITIONS.get(sig, ""))
     out["justification"] = [clean_text(x) for x in j if x]
     for k in ("activite", "valorisation", "technique", "macro", "actualites"):
@@ -281,8 +282,14 @@ def _strengths_risks(a) -> tuple[list[str], list[str]]:
     if is_num(roe):
         if roe >= 0.18:
             S.append(f"Rentabilité élevée : ROE de {fmt_pct(roe)}.")
-        elif roe < 0.08:
-            R.append(f"Rentabilité faible : ROE de {fmt_pct(roe)}, inférieur au coût des fonds propres.")
+        else:
+            k = getattr(val, "cost_of_equity", None)
+            if is_num(k) and roe < k:
+                # comparaison au coût des fonds propres réellement retenu (et non à un seuil fixe de 8%)
+                R.append(f"Rentabilité faible : ROE de {fmt_pct(roe)}, inférieur au coût des fonds propres "
+                         f"({fmt_pct(k)}).")
+            elif not is_num(k) and roe < 0.08:
+                R.append(f"Rentabilité faible : ROE de {fmt_pct(roe)}.")
     tr = fd.growth.get("tcam_rev")
     if is_num(tr):
         if tr >= 0.08:

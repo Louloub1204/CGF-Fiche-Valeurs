@@ -104,8 +104,11 @@ def _levels(close: pd.Series, price: float) -> dict:
     }
     lower = sorted([x for x in supports if x < out["support_1"] * 0.985], reverse=True)
     higher = sorted([x for x in resist if x > out["resistance_1"] * 1.015])
-    out["support_2"] = lower[0] if lower else out["plus_bas_52s"]
-    out["resistance_2"] = higher[0] if higher else out["plus_haut_52s"]
+    # niveaux de 2nd rang : à défaut de pivot, extrêmes sur 52 semaines s'ils se distinguent du 1er rang (sinon
+    # la fiche affichait deux fois le même niveau)
+    lo52, hi52 = out["plus_bas_52s"], out["plus_haut_52s"]
+    out["support_2"] = lower[0] if lower else (lo52 if lo52 < out["support_1"] * 0.985 else None)
+    out["resistance_2"] = higher[0] if higher else (hi52 if hi52 > out["resistance_1"] * 1.015 else None)
     return out
 
 

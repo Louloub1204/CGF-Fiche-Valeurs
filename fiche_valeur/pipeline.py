@@ -147,11 +147,17 @@ def run_analysis(wb: Workbook | None, ticker: str, settings: Settings | None = N
                                     "intermédiaire exploitable (résultat net des 12 mois glissants) pour ce titre.")
     val = analyse_valuation(c, fd, md, tech, st, dyn, commun=res_commun)
     if commun is not None and res_commun is None:
-        val.notes.insert(0, "Titre absent du classeur d'états financiers lu par le moteur commun : juste valeur propre "
-                            "à la fiche, sans équivalent dans l'application SMF.")
+        if not commun[0] or commun[1] is None:
+            # lecture des fichiers impossible par le moteur commun : ne pas laisser croire à un titre absent du classeur
+            val.notes.insert(0, "Moteur commun de valorisation indisponible (classeur d'états financiers ou base SMF "
+                                "illisible par le moteur) : juste valeur propre à la fiche, sans équivalent dans "
+                                "l'application SMF.")
+        else:
+            val.notes.insert(0, "Titre absent du classeur d'états financiers lu par le moteur commun : juste valeur "
+                                "propre à la fiche, sans équivalent dans l'application SMF.")
     step("Environnement macroéconomique")
     errors: list[str] = list(md.errors)
-    mac = analyse_macro(c.country, c.sector, online=st.en_ligne, bceao=bceao, errors=errors)
+    mac = analyse_macro(c.country, c.sector, online=st.en_ligne, bceao=bceao, errors=errors, as_of=as_of)
     step("Actualités")
     news = fetch_news(ticker, c.name, c.country, as_of=as_of) if st.en_ligne else News(error="Mode hors ligne : actualités non consultées.")
     if news.error and st.en_ligne:

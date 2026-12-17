@@ -68,8 +68,12 @@ def main(argv=None) -> int:
     commun = None
     if args.ef and args.smf:
         from fiche_valeur import valorisation_commune as vc
-        commun = (vc.lire_etats_financiers(args.ef), vc.lire_base_smf(args.smf))
-        print(f"Moteur commun de valorisation v{vc.VERSION} (empreinte {vc.empreinte_moteur()})")
+        try:
+            commun = (vc.lire_etats_financiers(args.ef), vc.lire_base_smf(args.smf))
+            print(f"Moteur commun de valorisation v{vc.VERSION} (empreinte {vc.empreinte_moteur()})")
+        except Exception as exc:
+            print(f"Moteur commun de valorisation indisponible ({type(exc).__name__}: {exc}) : "
+                  "juste valeur propre à la fiche.", file=sys.stderr)
     if args.all:
         # en démonstration (classeur sans titre du référentiel), seules les sociétés du classeur
         tickers = sorted(known) if set(config.TICKERS) & in_wb or not in_wb else sorted(in_wb)

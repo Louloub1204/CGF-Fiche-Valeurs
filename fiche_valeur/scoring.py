@@ -43,6 +43,7 @@ class Decision:
     warnings: list[str] = field(default_factory=list)
     level: str = "complet"
     no_fair_value: bool = False
+    stop_above: bool = False        # signal vendeur : la thèse est invalidée par une clôture au-dessus du seuil
 
 
 def _wavg(pillars: dict, weights: dict, keys) -> float | None:
@@ -209,11 +210,20 @@ def _finalise(d: Decision, valuation, technical, liquidity, available, news, maj
             lo = lv["support_1"]
             if lo < hi:
                 d.entry_zone = (lo, hi)
-        s2 = lv.get("support_2") or lv.get("support_1")
-        if is_num(s2) and s2 < price:
-            d.stop = s2 * 0.98
-        elif is_num(price):
-            d.stop = price * 0.88
+        if d.signal in ("ALLÉGER", "VENDRE"):
+            # thèse vendeuse invalidée par un franchissement de résistance, pas par une cassure de support
+            d.stop_above = True
+            r2 = lv.get("resistance_2") or lv.get("resistance_1")
+            if is_num(r2) and is_num(price) and r2 > price:
+                d.stop = r2 * 1.02
+            elif is_num(price):
+                d.stop = price * 1.12
+        else:
+            s2 = lv.get("support_2") or lv.get("support_1")
+            if is_num(s2) and s2 < price:
+                d.stop = s2 * 0.98
+            elif is_num(price):
+                d.stop = price * 0.88
     return d
 
 

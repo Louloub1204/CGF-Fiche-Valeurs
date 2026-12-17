@@ -128,7 +128,8 @@ def fetch_imf(iso3: str, errors: list[str] | None = None) -> dict[str, dict[int,
 
 
 def analyse_macro(country: str, sector: str, online: bool = True, bceao: dict | None = None,
-                  errors: list[str] | None = None) -> Macro:
+                  errors: list[str] | None = None, as_of: date | None = None) -> Macro:
+    """``as_of`` : date d'arrêté de la fiche ; l'année de référence des indicateurs est celle de l'arrêté."""
     info = config.COUNTRIES.get(country, config.COUNTRIES["CI"])
     m = Macro(country=country, country_name=info["nom"], iso3=info["iso3"],
               bceao=dict(bceao or config.BCEAO), sector_note=SECTOR_SENSITIVITY.get(sector, ""))
@@ -150,7 +151,7 @@ def analyse_macro(country: str, sector: str, online: bool = True, bceao: dict | 
             m.notes.append(f"API du FMI inaccessible : croissance et inflation reprises des projections "
                            f"WEO embarquées (consultées le {FALLBACK_DATE}) ; dette et soldes publics non "
                            f"disponibles, score macro calculé sur les autres critères.")
-    year = date.today().year
+    year = (as_of or date.today()).year
     m.year = year
     if data:
         # Années absentes de la réponse FMI (projections non publiées pour le pays) : complétées par les

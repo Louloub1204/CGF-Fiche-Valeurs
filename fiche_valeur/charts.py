@@ -127,7 +127,9 @@ def price_chart(tech, months: int = 18, size=(7.2, 3.6), with_rsi: bool = False,
     i = 1
     if has_vol:
         axv = axes[i]
-        axv.bar(df.index, df["volume"].fillna(0), width=1.0, color=GRAY, linewidth=0)
+        # traits verticaux : même rendu que des barres d'un jour, sans créer un objet graphique par séance
+        axv.vlines(df.index, 0, df["volume"].fillna(0), color=GRAY, linewidth=0.9)
+        axv.set_ylim(bottom=0)
         axv.set_ylabel("Titres")
         axv.yaxis.set_major_formatter(FuncFormatter(lambda x, _: fmt_num(x / 1000, 0) + "k" if x >= 1000 else fmt_num(x)))
         axv.yaxis.set_major_locator(MaxNLocator(3))
@@ -152,8 +154,8 @@ def macd_chart(tech, months: int = 12, size=(7.2, 1.8)) -> bytes | None:
     df = df[df.index >= df.index[-1] - pd.DateOffset(months=months)]
     fig, ax = plt.subplots(figsize=size)
     hist = df["macd_hist"]
-    ax.bar(df.index, hist, width=1.0, color=np.where(hist >= 0, S3, S4), linewidth=0, alpha=0.6,
-           label="Histogramme")
+    ax.vlines(df.index, 0, hist.fillna(0), colors=np.where(hist >= 0, S3, S4), linewidth=0.9, alpha=0.6,
+              label="Histogramme")
     ax.plot(df.index, df["macd"], color=S1, lw=1.2, label="MACD (12, 26)")
     ax.plot(df.index, df["macd_signal"], color=S2, lw=1.2, label="Signal (9)")
     ax.axhline(0, color=MUTED, lw=0.6)

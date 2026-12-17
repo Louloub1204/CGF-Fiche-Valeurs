@@ -5,6 +5,7 @@ Lancer en local :  streamlit run app.py
 from __future__ import annotations
 
 import io
+import threading
 import zipfile
 from dataclasses import replace
 from datetime import date
@@ -67,6 +68,12 @@ def _code_version() -> str:
 VER = _code_version()
 
 
+def _digest(data: bytes | None) -> str:
+    """Empreinte d'un fichier chargé : remplacer un classeur par un autre de même taille relance bien l'analyse."""
+    import hashlib
+    return hashlib.md5(data).hexdigest()[:12] if data else ""
+
+
 @st.cache_data(show_spinner=False)
 def _parse(data: bytes, name: str, ver: str = ""):
     return parse_workbook(data, filename=name)
@@ -127,15 +134,18 @@ def settings_for(ap_t, base: Settings) -> Settings:
 def _commun(ef: bytes | None, mkt: bytes | None, ver: str = ""):
     """États financiers et base SMF lus par le moteur commun (identique à l'application SMF)."""
     from fiche_valeur import valorisation_commune as vc
+    errs: list[str] = []
     try:
         ef_c = vc.lire_etats_financiers(ef) if ef else None
-    except Exception:
+    except Exception as exc:
         ef_c = None
+        errs.append(f"classeur des états financiers illisible ({type(exc).__name__} : {exc})")
     try:
         base_c = vc.lire_base_smf(mkt) if mkt else None
-    except Exception:
+    except Exception as exc:
         base_c = None
-    return ef_c, base_c
+        errs.append(f"base SMF illisible ({type(exc).__name__} : {exc})")
+    return ef_c, base_c, errs
 
 
 @st.cache_data(show_spinner=False)
@@ -384,7 +394,7 @@ with st.sidebar:
                           "la volatilité, pondération adaptée à la liquidité, annonces officielles récentes. "
                           "Modifiez seulement ce que vous voulez corriger.")
     ap = _auto_params(ticker, ef_bytes, ef_name, mkt_bytes, online, VER) if (auto and ticker) else None
-    sfx = f"{ticker}_{int(auto)}_{int(online)}_{len(mkt_bytes or b'')}"
+    sfx = f"{ticker}_{int(auto)}_{int(online)}_{_digest(mkt_bytes)}"
 
     # Hypothèses personnalisées : un champ modifié est verrouillé (il ne revient pas à sa valeur automatique quand
     # on change de titre) jusqu'au retour explicite aux paramètres automatisés ; il s'applique aussi au tableau de
@@ -430,7 +440,7 @@ with st.sidebar:
         p_shares = float(ap.shares) if ap and is_num(ap.shares) else 0.0
         p_float = round(float(ap.float_pct) * 100, 2) if ap and is_num(ap.float_pct) else 0.0
         p_dps = float(ap.dps) if ap and is_num(ap.dps) else 0.0
-        p_dps_y = int(ap.dps_exercice) if ap and ap.dps_exercice else date.today().year - 1
+        p_dps_y = int(ap.dps_exercice) if ap and ap.dps_exercice else last_closed_exercise(as_of)
         m_price = st.number_input("Cours (FCFA)", min_value=0.0, value=p_price, step=5.0, key=f"px_{sfx}", format="%.0f",
                                   help="Dernier cours de clôture du titre. Sert au potentiel, au PER, au rendement.")
         _src(ap.price_src if ap else "")
@@ -552,7 +562,14 @@ settings = Settings(taux_sans_risque=rf, prime_risque_marche=erp, croissance_lon
                     maison=house or config.DEFAULT_HOUSE, analyste=analyst, date_arrete=as_of,
                     taux_sans_risque_saisi="rf" in perso,
                     dynamique_valorisation=dyn_val, poids_methodes=None if poids_std else poids_m)
-commun = _commun(ef_bytes, mkt_bytes, VER) if (ef_bytes and mkt_bytes) else None
+commun = None
+if ef_bytes and mkt_bytes:
+    _ef_c, _base_c, _commun_errs = _commun(ef_bytes, mkt_bytes, VER)
+    commun = (_ef_c, _base_c)
+    for _e in _commun_errs:
+        # sans ce message, toutes les fiches perdaient l'alignement sur l'application SMF sans explication
+        st.sidebar.error(f"Moteur commun de valorisation : {_e}. Les justes valeurs sont celles propres à la fiche, "
+                         "sans équivalent dans l'application SMF.")
 overrides = {}
 
 
@@ -677,11 +694,11 @@ with tab_batch:
         zip_bytes = st.session_state.get("batch_zip")
         if zip_bytes:
             st.download_button("Télécharger l'archive (tableau Excel + fiches)", zip_bytes,
-                               f"Fiches_BRVM_{date.today():%Y%m%d}.zip", "application/zip", type="primary",
+                               f"Fiches_BRVM_{as_of:%Y%m%d}.zip", "application/zip", type="primary",
                                on_click="ignore")
         else:
             st.download_button("Télécharger le tableau des signaux (Excel)", build_screening_excel(df),
-                               f"Tableau_des_signaux_{date.today():%Y%m%d}.xlsx",
+                               f"Tableau_des_signaux_{as_of:%Y%m%d}.xlsx",
                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                type="primary", on_click="ignore")
             st.caption("Archive des fiches indisponible (lot interrompu) : relancez l'analyse de la sélection.")
@@ -789,9 +806,9 @@ with tab_one:
                                        for ln in report.lines],
                                       columns=["Indicateur (Mds FCFA)", report.period or "N", report.period_prev or "N-1",
                                                "Variation"]), hide_index=True, width="stretch")
-    run_key = (ticker, ef_name, len(ef_bytes or b""), online, tuple(sorted(overrides.items())), rf, erp, g, beta,
+    run_key = (ticker, ef_name, _digest(ef_bytes), online, tuple(sorted(overrides.items())), rf, erp, g, beta,
                tuple(sorted(w.items())), s_buy, s_sell, major, notes, use_ai, tuple(sorted(b.items())), house, analyst,
-               px_file.name if px_file else None, use_def, len(mkt_bytes or b""), len(int_bytes or b""), len(ch_bytes or b""),
+               px_file.name if px_file else None, use_def, _digest(mkt_bytes), _digest(int_bytes), _digest(ch_bytes),
                (report.title, report.period, len(report.lines)) if report is not None else None, as_of, dyn_val,
                tuple((f, tuple(sorted(v.items()))) for f, v in sorted(poids_m.items())))
     c1, c2 = st.columns([1, 3])
@@ -811,8 +828,7 @@ with tab_one:
         st.session_state["analysis"] = a
         st.session_state["run_key"] = run_key
         st.session_state["auto"] = True
-        for k_ in ("pdf", "pdf1", "pptx", "xlsx"):
-            st.session_state.pop(k_, None)
+        st.session_state.pop("docs", None)
     a = st.session_state.get("analysis")
     if a is None or a.company.ticker != ticker:
         c2.info("Cliquez sur « Lancer l'analyse » pour produire la fiche de cette valeur.")
@@ -865,20 +881,31 @@ with tab_one:
 
     # Téléchargements ----------------------------------------------------------
     dl = st.columns(4)
-    if not all(k_ in st.session_state for k_ in ("pdf", "pdf1", "pptx", "xlsx")):
-        with st.spinner("Préparation des documents..."):
-            docs = {"pdf": build_pdf(a), "pdf1": build_pdf(a, compact=True), "pptx": build_pptx(a),
-                    "xlsx": build_excel(a)}
-        st.session_state.update(docs)       # enregistrement en une fois : pas d'état partiel si interruption
-    stamp = date.today().strftime("%Y%m%d")
-    dl[0].download_button("Fiche PDF complète", st.session_state["pdf"], f"Fiche_{c.ticker}_{stamp}.pdf",
+    # Documents produits à la demande (au clic) puis gardés pour l'analyse affichée : l'affichage de la fiche
+    # n'attend plus la fabrication des deux PDF, du PowerPoint et du classeur (environ 3 s par titre).
+    docs = st.session_state.get("docs")
+    if docs is None or docs.get("_analysis") is not a:
+        docs = {"_analysis": a, "_lock": threading.Lock()}
+        st.session_state["docs"] = docs
+    builders = {"pdf": lambda: build_pdf(a), "pdf1": lambda: build_pdf(a, compact=True),
+                "pptx": lambda: build_pptx(a), "xlsx": lambda: build_excel(a)}
+
+    def _doc(kind: str, _docs=docs, _builders=builders):
+        def make() -> bytes:
+            with _docs["_lock"]:             # matplotlib (pyplot) n'est pas sûr entre fils d'exécution
+                if kind not in _docs:
+                    _docs[kind] = _builders[kind]()
+                return _docs[kind]
+        return make
+    stamp = (a.as_of or date.today()).strftime("%Y%m%d")      # documents datés de l'arrêté, comme leur contenu
+    dl[0].download_button("Fiche PDF complète", _doc("pdf"), f"Fiche_{c.ticker}_{stamp}.pdf",
                           "application/pdf", width="stretch", on_click="ignore", type="primary")
-    dl[1].download_button("Fiche PDF 1 page", st.session_state["pdf1"], f"Fiche_{c.ticker}_{stamp}_synthese.pdf",
+    dl[1].download_button("Fiche PDF 1 page", _doc("pdf1"), f"Fiche_{c.ticker}_{stamp}_synthese.pdf",
                           "application/pdf", width="stretch", on_click="ignore")
-    dl[2].download_button("Rapport PowerPoint", st.session_state["pptx"], f"Rapport_{c.ticker}_{stamp}.pptx",
+    dl[2].download_button("Rapport PowerPoint", _doc("pptx"), f"Rapport_{c.ticker}_{stamp}.pptx",
                           "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                           width="stretch", on_click="ignore")
-    dl[3].download_button("Données (Excel)", st.session_state["xlsx"], f"Analyse_{c.ticker}_{stamp}.xlsx",
+    dl[3].download_button("Données (Excel)", _doc("xlsx"), f"Analyse_{c.ticker}_{stamp}.xlsx",
                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                           width="stretch", on_click="ignore")
 
